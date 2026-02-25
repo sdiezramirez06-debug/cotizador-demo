@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width,initial-scale=1"/>
+  <title>Cotizador instantáneo</title>
+  <style>
+    body{font-family:Arial,sans-serif;max-width:780px;margin:0 auto;padding:22px}
+    h1{margin:0 0 8px}
+    p{margin:0 0 14px;color:#333}
+    label{display:block;margin:14px 0 6px;font-weight:600}
+    input,select{width:100%;padding:12px;font-size:16px;border:1px solid #ddd;border-radius:10px}
+    .row{display:flex;gap:12px}
+    .row>div{flex:1}
+    .checks label{font-weight:400;margin:8px 0 0}
+    button{margin-top:16px;padding:12px 16px;font-size:16px;border:0;border-radius:12px;cursor:pointer}
+    button:disabled{opacity:.6;cursor:not-allowed}
+    .box{margin-top:16px;padding:14px;border:1px solid #ddd;border-radius:14px}
+    .big{font-size:24px;font-weight:800}
+    .muted{color:#666;font-size:14px;margin-top:8px;line-height:1.35}
+    .err{border-color:#f2b7b7;background:#ffe8e8}
+    a.btn{display:inline-block;margin-top:10px;padding:12px 14px;border-radius:12px;text-decoration:none;border:1px solid #ddd}
+  </style>
+</head>
+<body>
+  <h1>Cotiza altiro</h1>
+  <p>Responde esto y te doy un estimado. Después lo envías por WhatsApp.</p>
+
+  <form id="f">
+    <label>Nombre</label>
+    <input name="nombre" required placeholder="Tu nombre"/>
+
+    <label>WhatsApp (tu número)</label>
+    <input name="telefono" required placeholder="+56 9 1234 5678 o 56912345678"/>
+
+    <div class="row">
+      <div>
+        <label>Origen (zona)</label>
+        <select name="origen_zona" required>
+          <option value="">Elige</option>
+          <option>Santiago</option>
+          <option>Valpo</option>
+          <option>Rancagua</option>
+          <option>Cordillera</option>
+          <option>Maipo</option>
+        </select>
+      </div>
+      <div>
+        <label>Destino (zona)</label>
+        <select name="destino_zona" required>
+          <option value="">Elige</option>
+          <option>Santiago</option>
+          <option>Valpo</option>
+          <option>Rancagua</option>
+          <option>Cordillera</option>
+          <option>Maipo</option>
+        </select>
+      </div>
+    </div>
+
+    <label>Tamaño</label>
+    <select name="tamano" required>
+      <option value="">Elige</option>
+      <option>Estudio</option>
+      <option>1D/1B</option>
+      <option>2D/2B</option>
+      <option>3D+</option>
+    </select>
+
+    <div class="row">
+      <div>
+        <label>Piso</label>
+        <input name="piso" type="number" min="1" value="1"/>
+      </div>
+      <div>
+        <label>¿Ascensor?</label>
+        <select name="ascensor">
+          <option>Sí</option>
+          <option>No</option>
+        </select>
+      </div>
+    </div>
+
+    <label>Extras</label>
+    <div class="checks">
+      <label><input type="checkbox" name="extras" value="Peoneta"> Peoneta</label>
+      <label><input type="checkbox" name="extras" value="Embalaje"> Embalaje</label>
+    </div>
+
+    <label>¿Urgencia (48h)?</label>
+    <select name="urgencia">
+      <option>No</option>
+      <option>Sí</option>
+    </select>
+
+    <button id="btn" type="submit">Calcular</button>
+  </form>
+
+  <div id="out" class="box" style="display:none"></div>
+
+  <script>
+    // ✅ TU URL (Apps Script)
+    const WEB_APP_URL = "https://script.google.com/macros/s/AKfycbwCRXLkwr-DoayI9RAEYCz7HP5r1XPXfGlOm1v8D4tgdXiNgGNWyPV8poKi90dON1GQEQ/exec";
+
+    // ✅ WhatsApp del NEGOCIO (fijo). Ej: 56912345678
+    const NEGOCIO_WA = "569XXXXXXXX"; // <- CAMBIAR por el del negocio
+
+    const f = document.getElementById("f");
+    const out = document.getElementById("out");
+    const btn = document.getElementById("btn");
+
+    function getData(form){
+      const fd = new FormData(form);
+      const data = { extras: [] };
+      for (const [k,v] of fd.entries()){
+        if (k === "extras") data.extras.push(v);
+        else data[k] = v;
+      }
+      return data;
+    }
+
+    function moneyCL(n){
+      try { return Number(n).toLocaleString("es-CL"); }
+      catch { return String(n); }
+    }
+
+    // Convierte teléfono a formato 56XXXXXXXXX (sin +, sin espacios)
+    function normalizaTel(t){
+      const nums = String(t || "").trim().replace(/\D/g, "");
+      if (!nums) return "";
+      // 9 dígitos (ej 912345678) -> Chile +56
+      if (nums.length === 9) return "56" + nums;
+      // 11 dígitos y parte con 56 (ej 56912345678) -> ok
+      if (nums.length === 11 && nums.startsWith("56")) return nums;
+      // a veces meten 12+ con 0056 etc: deja solo últimos 11 si contiene 56
+      if (nums.includes("56") && nums.length > 11) {
+        const idx = nums.lastIndexOf("56");
+        const cut = nums.slice(idx);
+        if (cut.length >= 11) return cut.slice(0,11);
+      }
+      return nums;
+    }
+
+    function showError(msg){
+      out.classList.add("err");
+      out.innerHTML = `<b>Falló:</b> ${msg}`;
+      out.style.display = "block";
+    }
+
+    function showOk(html){
+      out.classList.remove("err");
+      out.innerHTML = html;
+      out.style.display = "block";
+    }
+
+    let inFlight = false;
+
+    f.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (inFlight) return; // evita doble envío
+      inFlight = true;
+
+      out.style.display = "none";
+      btn.disabled = true;
+      btn.textContent = "Calculando...";
+
+      const data = getData(f);
+
+      // Normalizar y validar teléfono del CLIENTE
+      data.telefono = normalizaTel(data.telefono);
+      if (data.telefono.length < 11) {
+        btn.disabled = false;
+        btn.textContent = "Calcular";
+        inFlight = false;
+        return showError("Teléfono inválido. Ej: +56 9 1234 5678 o 56912345678");
+      }
+
+      // Validación mínima (para no mandar basura)
+      if (!data.nombre || !data.origen_zona || !data.destino_zona || !data.tamano) {
+        btn.disabled = false;
+        btn.textContent = "Calcular";
+        inFlight = false;
+        return showError("Faltan datos obligatorios (nombre/origen/destino/tamaño).");
+      }
+
+      try {
+        // Request simple (sin headers) para evitar preflight/CORS
+        const res = await fetch(WEB_APP_URL, {
+          method: "POST",
+          body: JSON.stringify(data)
+        });
+
+        // Si Google responde algo raro, esto lo va a mostrar bien
+        const text = await res.text();
+        let json;
+        try { json = JSON.parse(text); }
+        catch { throw new Error("Respuesta no válida del servidor: " + text.slice(0,120)); }
+
+        if (!json.ok) throw new Error(json.error || "Error");
+
+        const total = json.total;
+        const min = json.rango_min;
+        const max = json.rango_max;
+
+        // WhatsApp al negocio
+        const telClienteBonito = data.telefono.startsWith("56")
+          ? `+${data.telefono.slice(0,2)} ${data.telefono.slice(2)}`
+          : data.telefono;
+
+        const textoWA =
+`Hola! Soy ${data.nombre}.
+Hice una cotización en la web:
+
+• Origen: ${data.origen_zona}
+• Destino: ${data.destino_zona}
+• Tamaño: ${data.tamano}
+• Piso: ${data.piso || 1} (Ascensor: ${data.ascensor || "Sí"})
+• Extras: ${(data.extras && data.extras.length) ? data.extras.join(", ") : "Ninguno"}
+• Urgencia: ${data.urgencia || "No"}
+
+Estimado: $${moneyCL(min)} – $${moneyCL(max)} (base $${moneyCL(total)}).
+Mi WhatsApp: ${telClienteBonito}
+¿Podemos coordinar?`;
+
+        const waLink = `https://wa.me/${NEGOCIO_WA}?text=${encodeURIComponent(textoWA)}`;
+
+        showOk(`
+          <div class="big">Estimado: $${moneyCL(min)} – $${moneyCL(max)}</div>
+          <div class="muted">
+            *Rango sujeto a confirmación según detalles reales.<br/>
+            (Cálculo base: $${moneyCL(total)})
+          </div>
+          <a class="btn" target="_blank" href="${waLink}">Enviar por WhatsApp</a>
+        `);
+
+      } catch (err) {
+        showError(String(err));
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Calcular";
+        inFlight = false;
+      }
+    });
+  </script>
+</body>
+</html>
